@@ -1,0 +1,70 @@
+/* CodeMirror y xterm con el aspecto de la maqueta */
+.editor{position:absolute;inset:0;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.editor .ed{flex:1;min-height:0;min-width:0;display:block}
+.cm-editor{height:100%;background:none;color:var(--tx)}
+.cm-editor.cm-focused{outline:none!important}
+.cm-editor .cm-scroller{font-family:var(--fcode,"JetBrains Mono"),ui-monospace,monospace;font-size:var(--fs,13px);line-height:1.55;font-variant-ligatures:none}
+.cm-editor .cm-content{padding:10px 0;caret-color:var(--tx)}
+.cm-editor .cm-line{padding:0 80px 0 12px}
+.cm-editor .cm-cursor{border-left:2px solid var(--tx)}
+.cm-editor .cm-selectionBackground,.cm-editor.cm-focused>.cm-scroller>.cm-selectionLayer .cm-selectionBackground{background:color-mix(in srgb,var(--ac) 38%,transparent)}
+.cm-editor .cm-matchingBracket,.cm-editor.cm-focused .cm-matchingBracket{background:color-mix(in srgb,var(--ac) 30%,transparent);outline:1px solid var(--ac);border-radius:3px}
+.cm-editor .cm-gutters{padding:0;color:inherit;border-left:0;border-top:0;border-bottom:0}
+.margen .cm-gutterElement{padding:0}
+.margen .gl{height:100%}
+.apagada{opacity:.22;transition:opacity .15s}
+.cm-editor .cm-lintRange-error{background:none;text-decoration:underline wavy var(--new);text-underline-offset:3px}
+.cm-editor .cm-lintRange-warning{background:none;text-decoration:underline wavy var(--mod);text-underline-offset:3px}
+html body .cm-tooltip{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 20px #0008;overflow:hidden;z-index:25}
+html body .cm-diagnostic{padding:6px 10px;border-left-width:3px;white-space:pre-wrap;max-width:560px}
+html body .cm-diagnostic-error{border-color:var(--new)}html body .cm-diagnostic-warning{border-color:var(--mod)}
+.ayuda{padding:8px 12px;font-size:12px;white-space:pre-wrap;max-width:620px;max-height:260px;overflow:auto}
+html body .cm-tooltip.sugerencias>ul{font-family:var(--fcode,monospace);font-size:var(--fs,13px);padding:4px;min-width:220px;max-width:620px;max-height:230px}
+html body .cm-tooltip.sugerencias>ul>li{padding:5px 10px;border-radius:6px;display:flex;gap:16px}
+html body .cm-tooltip.sugerencias>ul>li[aria-selected]{background:var(--sel);color:inherit}
+.cm-completionDetail{margin-left:auto!important;font-style:normal!important;color:var(--mut);overflow:hidden;text-overflow:ellipsis}
+.cm-completionMatchedText{text-decoration:none!important;color:var(--ac);font-weight:700}
+html.aero .cm-content .s{color:#14601f!important}
+html.aero.aeroneg .cm-content .s{color:#9be08a!important}
+html.slither .cm-content .s{color:#8fe37a!important}
+
+html body #term{white-space:normal;overflow:hidden;padding:6px 4px 0 12px;min-height:0}
+html body #term div{animation:none!important}
+#term .xterm{height:100%}
+html body #term :is(.xterm-viewport,.xterm-scrollable-element){background:transparent!important}
+.tree-dir::before{content:"▾";display:inline-block;width:12px;margin-left:-4px;color:var(--mut)}
+.tree-dir.cerrada::before{content:"▸"}
+#tree .it.d-off .ic{opacity:.6}
+.foto{position:relative;line-height:0}
+.foto img{image-rendering:pixelated;display:block;max-width:none}
+.foto .rejilla{position:absolute;inset:0;pointer-events:none}
+.aviso{color:var(--new);white-space:pre-wrap;overflow-wrap:anywhere}
+
+html body #gut{padding:0}
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--mut) 60%,transparent) transparent}
+
+/* Terminal */
+#bottom{position:relative}
+.asa{position:absolute;top:0;left:0;right:0;height:6px;cursor:ns-resize;z-index:3;touch-action:none}
+.asa:hover{background:color-mix(in srgb,var(--ac) 60%,transparent)}
+.consola{height:100%}
+#bottom .pestanas,#bottom .acciones{flex-wrap:nowrap;min-width:0}
+#bottom .pestanas{overflow-x:auto;scrollbar-width:none}
+#bottom .pestanas button{white-space:nowrap}
+.terminal-tab{display:inline-flex;align-items:center;flex:none}
+#bottom .ph .hi .ic{width:13px;height:13px;margin:0}
+#bottom .ph .hi{padding:4px 6px;border-radius:6px;flex:none}
+.servidor{font-weight:400;color:var(--mut);white-space:nowrap}
+.vivo{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px}
+html body #prompt .linea{position:relative;flex:1;display:flex;animation:none}
+#prompt .fantasma{position:absolute;inset:0;display:flex;align-items:center;white-space:pre;overflow:hidden;pointer-events:none;color:var(--mut);opacity:.6;font-size:13px}
+#prompt .fantasma i{visibility:hidden;font-style:normal}
+html body #cmd{padding:0;position:relative}
+html body #cmd:focus-visible{box-shadow:none!important}
+
+/* Variables del depurador */
+html body #dbg{width:360px}
+html body #dbg .vars{max-height:260px}
+html body #dbg .var{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:1px 4px;background:none;box-shadow:none;font:inherit;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html body #dbg button.var:hover{background:color-mix(in srgb,var(--ac) 25%,transparent)}
+#dbg .vt{color:var(--mut)}

@@ -1,0 +1,8 @@
+.splash{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:#050608;transition:opacity .5s}
+.splash.out{opacity:0;pointer-events:none}
+.splash-logo{position:relative;width:min(320px,55vmin);aspect-ratio:1}
+.splash-logo img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 0 24px #cfd8e640)}
+.shine{position:absolute;inset:0;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;
+  background:linear-gradient(115deg,transparent 35%,#ffffff55 45%,#ffffffee 50%,#dbe4f055 56%,transparent 66%);background-size:300% 100%;animation:shine 1.8s ease-in-out infinite}
+@keyframes shine{from{background-position:120% 0}to{background-position:-20% 0}}
+@media (prefers-reduced-motion:reduce){.shine{animation:none;background-position:50% 0}}

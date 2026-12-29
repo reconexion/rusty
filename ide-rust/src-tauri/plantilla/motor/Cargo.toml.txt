@@ -1,0 +1,12 @@
+[package]
+name = "motor"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+gltf = "1"
+pollster = "0.4"
+wgpu = "25"
+winit = "0.30"

@@ -1,0 +1,7 @@
+.ide-console{border:1px solid var(--line);border-radius:10px;background:#0d0f13;color:#e6ebf2;padding:8px 10px;font-size:12px}
+.ide-console .out{height:190px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.ide-console .cmd{color:#7ee0a0}
+.ide-console .in{display:flex;gap:8px;align-items:center;border-top:1px solid #ffffff22;padding-top:6px;margin-top:6px}
+.ide-console .in span{color:#7ee0a0}
+html body .ide-console input{flex:1;min-width:0;background:none;border:0;color:#e6ebf2;font:inherit;outline-offset:2px}
+html body .ide-console input::placeholder{color:#8b95a5!important}

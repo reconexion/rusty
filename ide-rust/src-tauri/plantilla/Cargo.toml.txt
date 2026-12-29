@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["motor", "editor", "juego"]
+default-members = ["juego"]
+
+# Las dependencias van optimizadas y tu código no: compila rápido y corre fluido
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.dev.package.motor]
+opt-level = 1
+debug = true
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

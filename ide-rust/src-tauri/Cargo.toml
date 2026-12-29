@@ -1,0 +1,28 @@
+[package]
+name = "rusty"
+version = "0.1.0"
+description = "Rusty, IDE y motor de videojuegos en Rust"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ignore = "0.4"
+notify = "8"
+portable-pty = "0.9"
+
+# Dependencias optimizadas también al desarrollar: el IDE se siente rápido desde el primer día
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
