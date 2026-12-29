@@ -135,13 +135,13 @@ Hay 32 temas, definidos en `src/data/themes.js` y en `src/styles/base.css`.
 | Esc | Cerrar diálogo o sugerencias |
 | Clic en número de línea | Punto de interrupción |
 
-La terminal ejecuta cualquier comando. `cargo`, `git`, `node` y similares arrancan directo; lo demás pasa por PowerShell.
+La terminal es una sesión normal de PowerShell, como la de cualquier editor: carga el perfil del usuario y el prompt, el historial, Tab, `cd` y Ctrl+C son los del propio shell. Usa PowerShell 7 (`pwsh`) si está instalado. `src/lib/terminal.js` solo dibuja con xterm y manda las teclas.
 
-- **Tab** completa comandos, carpetas y archivos. **→** acepta la sugerencia gris del historial, que se guarda por proyecto.
-- **Ctrl+C** detiene el programa y **Ctrl+L** limpia.
+- Cada pestaña es un shell independiente que empieza en la raíz del proyecto; `exit` la cierra.
+- **Ctrl+C** copia si hay texto seleccionado; si no, interrumpe. **Ctrl+V** pega.
+- El IDE solo se queda con **Ctrl+J** y **F5**; lo demás llega al shell.
 - Un clic en `src/main.rs:12:5` abre esa línea.
-- Lo que se escribe mientras algo corre le llega al programa.
-- Jugar usa otra pestaña si la actual está ocupada.
+- Jugar corre en su propia pestaña y los mensajes del IDE van a la pestaña Salida.
 
 ## Arquitectura del proyecto y cómo ejecutarlo
 
@@ -179,7 +179,7 @@ Las preferencias se guardan en `localStorage`; los proyectos, en el disco.
 | --- | --- |
 | Archivos y carpetas | Disco real, limitado a la carpeta del proyecto; detecta cambios externos |
 | Abrir, nuevo, clonar | Diálogo nativo, plantilla propia, `git clone` |
-| Terminal | Proceso real en ConPTY |
+| Terminal | Un PowerShell vivo por pestaña, en ConPTY, dibujado con xterm |
 | Jugar y Detener | `cargo run`; Detener cierra todo el árbol de procesos |
 | Problemas y autocompletado | rust-analyzer (LSP) |
 | Editor | CodeMirror 6 |

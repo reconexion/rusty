@@ -47,20 +47,40 @@ export const simulated = {
   },
   gitCommit: async (message) => { base = { ...disk }; commits = [[message, String(commits.length + 1)], ...commits]; persist(); },
 
-  async runCommand(command, { onData, onEnd }) {
-    const timers = [], later = (text, ms) => timers.push(setTimeout(() => onData(text), ms));
-    const end = (ms, code = 0) => timers.push(setTimeout(() => onEnd(code), ms));
-    if (/^cargo run/.test(command)) {
-      later('   Compiling motor v0.1.0\r\n', 300); later('   Compiling juego v0.1.0\r\n', 800);
-      later('    Finished `dev` profile\r\n     Running `target/debug/juego`\r\n', 1400);
-    } else if (command === 'cargo build') { later('    Finished `dev` profile\r\n', 600); end(620); }
-    else if (command === 'git status') { later('En la rama main\r\n' + (changes().map(([p, s]) => `${s}: ${p}`).join('\r\n') || 'nada que confirmar') + '\r\n', 0); end(10); }
-    else if (command === 'ls') { later('Cargo.toml  assets  editor  juego  motor\r\n', 0); end(10); }
-    else { later('Comando no incluido en la versión de navegador\r\n', 0); end(10, 1); }
-    return { write() {}, resize() {}, stop() { timers.forEach(clearTimeout); onEnd(1); } };
+  // Shell de mentira: solo lo necesario para probar la interfaz en el navegador
+  openTerminal({ command, onData, onEnd }) {
+    const timers = [], later = (f, ms) => timers.push(setTimeout(f, ms)), prompt = () => onData('PS ~/Proyectos/mi-juego> ');
+    const stop = () => { timers.forEach(clearTimeout); onEnd(1); };
+    if (command) {
+      ['   Compiling motor v0.1.0', '   Compiling juego v0.1.0', '    Finished `dev` profile\r\n     Running `target/debug/juego`'].forEach((l, i) => later(() => onData(l + '\r\n'), 300 + i * 500));
+      return { write() {}, resize() {}, stop };
+    }
+    let line = '';
+    const answer = {
+      'git status': () => 'En la rama main\r\n' + (changes().map(([p, s]) => `${s}: ${p}`).join('\r\n') || 'nada que confirmar'),
+      ls: () => 'Cargo.toml  assets  editor  juego  motor',
+    };
+    const enter = () => {
+      const text = line.trim();
+      line = ''; onData('\r\n');
+      if (text === 'exit') return onEnd(0);
+      if (text) onData((answer[text]?.() ?? 'Comando no incluido en la versión de navegador') + '\r\n');
+      prompt();
+    };
+    later(prompt, 0);
+    return {
+      write(data) {
+        for (const c of data) {
+          if (c === '\r') enter();
+          else if (c === '\x7f') { if (line) { line = line.slice(0, -1); onData('\b \b'); } }
+          else if (c === '\x03') { line = ''; onData('^C\r\n'); prompt(); }
+          else if (c === '\x0c') { onData('\x1b[2J\x1b[H'); prompt(); onData(line); }
+          else if (c >= ' ') { line += c; onData(c); }
+        }
+      },
+      resize() {}, stop,
+    };
   },
-  changeFolder: async (from, to) => [to, to],
-  completePath: async (from, partial) => tree.map((t) => t[0]).filter((p) => p.startsWith(partial)),
   startServer: onlyDesktop,
   buildForDebug: onlyDesktop,
   guardClose: async () => {},

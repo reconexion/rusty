@@ -56,11 +56,7 @@ html body #gut{padding:0}
 #bottom .ph .hi{padding:4px 6px;border-radius:6px;flex:none}
 .servidor{font-weight:400;color:var(--mut);white-space:nowrap}
 .vivo{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px}
-html body #prompt .linea{position:relative;flex:1;display:flex;animation:none}
-#prompt .fantasma{position:absolute;inset:0;display:flex;align-items:center;white-space:pre;overflow:hidden;pointer-events:none;color:var(--mut);opacity:.6;font-size:13px}
-#prompt .fantasma i{visibility:hidden;font-style:normal}
-html body #cmd{padding:0;position:relative}
-html body #cmd:focus-visible{box-shadow:none!important}
+html body #term textarea:focus-visible{box-shadow:none!important}
 
 /* Variables del depurador */
 html body #dbg{width:360px}

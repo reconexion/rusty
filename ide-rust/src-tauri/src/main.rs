@@ -11,6 +11,7 @@ mod terminal;
 
 fn main() {
     procesos::preparar_path();
+    procesos::permitir_ctrl_c();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(proyecto::Proyecto::default())
@@ -33,12 +34,10 @@ fn main() {
             git::git_diff,
             git::git_commit,
             git::git_clonar,
-            terminal::term_ejecutar,
+            terminal::term_abrir,
             terminal::term_escribir,
             terminal::term_tamano,
             terminal::term_detener,
-            terminal::term_carpeta,
-            terminal::term_completar,
             protocolo::servidor_iniciar,
             protocolo::servidor_enviar,
             protocolo::servidor_cerrar,

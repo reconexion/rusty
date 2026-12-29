@@ -36,20 +36,19 @@ const desktop = {
   gitDiff: (ruta) => invoke('git_diff', { ruta }),
   gitCommit: (mensaje) => invoke('git_commit', { mensaje }),
 
-  // Terminal: devuelve cómo escribirle, cambiar su tamaño y detenerla
-  async runCommand(comando, { folder, rows, cols, onData, onEnd }) {
-    const salida = new Channel((bytes) => onData(new Uint8Array(bytes)));
-    const fin = new Channel(onEnd);
-    const id = await invoke('term_ejecutar', { comando, carpeta: folder, filas: rows, columnas: cols, salida, fin });
+  // Terminal: sin `command` abre el shell. Teclas y tamaños van en fila: si no, podrían llegar en desorden
+  openTerminal({ command, folder, rows, cols, onData, onEnd }) {
+    const salida = new Channel((m) => (typeof m === 'number' ? onEnd(m) : onData(new Uint8Array(m))));
+    const id = invoke('term_abrir', { comando: command, carpeta: folder, filas: rows, columnas: cols, salida });
+    id.catch((e) => onEnd(1, String(e)));
+    let queue = id;
+    const send = (orden, datos) => { queue = queue.then(async () => invoke(orden, { id: await id, ...datos })).catch(() => {}); };
     return {
-      write: (datos) => invoke('term_escribir', { id, datos }),
-      resize: (filas, columnas) => invoke('term_tamano', { id, filas, columnas }),
-      stop: () => invoke('term_detener', { id }),
+      write: (datos) => send('term_escribir', { datos }),
+      resize: (filas, columnas) => send('term_tamano', { filas, columnas }),
+      stop: () => id.then((n) => invoke('term_detener', { id: n })).catch(() => {}),
     };
   },
-  /** → [ruta completa, cómo mostrarla] */
-  changeFolder: (desde, destino) => invoke('term_carpeta', { desde, destino }),
-  completePath: (desde, parcial, soloCarpetas) => invoke('term_completar', { desde, parcial, soloCarpetas }),
 
   // rust-analyzer ('lsp') y depurador ('dap'). onMessage(null) avisa que se cerró.
   async startServer(tipo, onMessage) {

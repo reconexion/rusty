@@ -3,7 +3,7 @@ import { IdeContext } from './context';
 import { backend } from './services/backend';
 import { problems } from './lib/rust';
 import { read, useStored, write } from './lib/store';
-import { log, terminals } from './lib/terminal';
+import { log as print, terminals } from './lib/terminal';
 import { RustAnalyzer } from './lib/lsp';
 import { Debug } from './lib/dap';
 import { flushEditor } from './lib/editorState';
@@ -25,7 +25,6 @@ import { useAppearance } from './useAppearance';
 const NO_GIT = { esRepo: false, rama: '', cambios: [], commits: [] };
 const isBinary = (p) => /\.(glb|gltf|png|jpe?g|webp|gif|bmp|ico)$/i.test(p);
 const message = (e) => (typeof e === 'string' ? e : e?.message || String(e));
-const fail = (e) => log(message(e), 'var(--new)');
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -62,12 +61,16 @@ export default function App() {
   ]);
   const [seed, setSeedText] = useState('gael-2012');
 
+  // Los mensajes quedan en la pestaña Salida; los errores además avisan, porque Salida puede no estar a la vista
+  const log = (text, color) => { print(text, color); if (color === 'var(--new)') setToast(text); };
+  const fail = (e) => log(message(e), 'var(--new)');
+
   // Terminal, rust-analyzer y depurador
   const [state, setState] = useState('Listo');
   const [running, setRunning] = useState(false);
   const [server, setServer] = useState('');
   const [diagnostics, setDiagnostics] = useState({});
-  const playing = useRef(null), lsp = useRef(null), debugger_ = useRef(null);
+  const playing = useRef(0), lsp = useRef(null), debugger_ = useRef(null);
 
   const appearance = useAppearance(THEMES);
 
@@ -183,27 +186,29 @@ export default function App() {
     setShowBottom(true); setPanel('term');
     if (!hasCargo) return log('Esta carpeta no tiene Cargo.toml, así que no hay nada que ejecutar', 'var(--new)');
     if (!(await saveAll(true))) return;
-    if (playing.current) await terminals.stop(playing.current, true);
+    const turn = ++playing.current;
+    await terminals.stop();
     if (!backend.real) openFile('Juego');
     setRunning(true); setState('Juego en marcha');
-    await terminals.run(gamePackage ? 'cargo run -p juego' : 'cargo run', { fromRoot: true, onStart: (id) => { playing.current = id; } });
-    playing.current = null;
+    await terminals.run(gamePackage ? 'cargo run -p juego' : 'cargo run');
+    if (turn !== playing.current) return; // ya se lanzó otra vez
     setRunning(false); setState('Listo');
   };
   const stop = async () => {
     debugger_.current?.end();
-    await terminals.stop(playing.current ?? undefined);
+    await terminals.stop();
   };
 
   // ---------- Depurador ----------
   const debugStart = async () => {
     const points = Object.fromEntries(Object.entries(breakpoints).filter(([, l]) => l.size).map(([p, l]) => [p, [...l].sort((a, b) => a - b)]));
-    setShowBottom(true); setPanel('term');
+    setShowBottom(true); setPanel('term'); terminals.showOutput();
     if (!Object.keys(points).length) return log('Haz clic en un número de línea para poner un punto de interrupción', 'var(--new)');
     if (!backend.real) return log('El depurador funciona en la app de escritorio', 'var(--new)');
     if (debugger_.current) return;
     if (!(await saveAll(true))) return;
-    if (playing.current) await terminals.stop(playing.current, true);
+    playing.current++;
+    await terminals.stop();
     const d = new Debug(root, {
       onOutput: (t) => log(t, 'var(--mut)'),
       onStop: (at) => { setDebug(at); setState('Pausado'); goLine(at.p, at.i); },
@@ -243,7 +248,7 @@ export default function App() {
     const p = await backend.openProject(path);
     changeFiles(() => ({})); changeSaved(() => ({}));
     setDiagnostics({}); setServer(''); setBreakpoints({}); setJump(null); setFloating(null); setGit(NO_GIT);
-    await terminals.reset(p.nombre, p.raiz);
+    await terminals.reset(p.raiz);
     setProject(p.nombre); setRoot(p.raiz); setTree(p.arbol); setOpen([]); setCur(undefined);
     now.current.root = p.raiz;
     const paths = p.arbol.filter((t) => t[2] !== 'd').map((t) => t[0]), known = new Set([...paths, ...Object.keys(VIEWS)]);
@@ -295,10 +300,10 @@ export default function App() {
   const fileActions = useFileActions({ cur, isText, dropTab, openFile, setModal, log, fail, refreshTree, refreshGit, saveFile, keepVersion, now });
   const resolveAsset = (path) => tree.find((t) => t[2] !== 'd' && (t[0] === path || t[0].endsWith('/' + path)))?.[0];
 
-  // Rutas que aparecen en la terminal: absolutas, desde la raíz o desde la carpeta de esa pestaña
-  const resolvePath = (path, inside) => {
+  // Rutas que aparecen en la terminal: absolutas, desde la raíz o desde la carpeta donde esté el shell
+  const resolvePath = (path) => {
     const base = root.replace(/\\/g, '/') + '/', rel = path.toLowerCase().startsWith(base.toLowerCase()) ? path.slice(base.length) : path.replace(/^\.\//, '');
-    return [rel, `${inside}/${rel}`].find((p) => tree.some((t) => t[0] === p));
+    return tree.some((t) => t[0] === rel) ? rel : resolveAsset(rel);
   };
 
   const ide = {
@@ -325,13 +330,14 @@ export default function App() {
       else if (ctrl && k === 'f') { e.preventDefault(); if (!i.isText(i.cur)) i.openFile(i.lastRs); setTimeout(() => dispatchEvent(new Event('ide:find'))); }
       else if (ctrl && k === 'j') {
         e.preventDefault();
-        const hide = i.showBottom && document.activeElement?.id === 'cmd';
+        const hide = i.showBottom && !!document.activeElement?.closest('#term');
         i.setShowBottom(!hide); i.setPanel('term');
         if (!hide) setTimeout(() => dispatchEvent(new Event('ide:terminal')));
       }
       else if (e.key === 'F5' || (ctrl && k === 'r')) { e.preventDefault(); if (!i.home && e.key === 'F5') i.play(); }
       else if (e.key === 'Escape') i.setModal(null);
-      if (e.key === 'Shift' && !e.repeat) {
+      // En la terminal no: escribir dos símbolos seguidos con Shift abriría el buscador
+      if (e.key === 'Shift' && !e.repeat && !e.target.closest?.('#term')) {
         const time = Date.now();
         if (time - lastShift < 350 && !i.home) { i.setModal({ type: 'search' }); lastShift = 0; } else lastShift = time;
       } else lastShift = 0;

@@ -1,236 +1,276 @@
-// Terminales (xterm) fuera de React: varias pestañas, cada una con su proceso, carpeta y salida.
+// Terminales (xterm) fuera de React. Cada pestaña local es una sesión viva del shell: xterm dibuja y manda
+// las teclas; el prompt, el historial, Tab, cd y Ctrl+C son del propio shell.
 import '@xterm/xterm/css/xterm.css';
 import { backend } from '../services/backend';
-import { read, write } from './store';
 
 const ANSI = { 'var(--ok)': 32, 'var(--new)': 31, 'var(--mod)': 33, 'var(--mut)': 90 };
-const HELP = `Escribe cualquier comando: cargo run, git status, dir…
-  Tab           completar comandos, carpetas y archivos
-  ↑ ↓           historial (→ acepta la sugerencia gris)
-  Ctrl+C        detener lo que corre        Ctrl+L  limpiar
-  Ctrl+J        mostrar u ocultar la terminal
-  cd <carpeta>  cambiar de carpeta (cd solo: volver al proyecto)
-Haz clic en un error como src/main.rs:12:5 para ir a esa línea.
-Mientras algo corre, lo que escribas le llega al programa.`;
-const COMMANDS = {
-  '': ['cargo', 'git', 'cd', 'clear', 'ayuda', 'dir', 'npm', 'node', 'python', 'rustc', 'rustup'],
-  cargo: ['run', 'build', 'check', 'test', 'add', 'remove', 'clean', 'clippy', 'fmt', 'doc', 'update', 'tree', 'new'],
-  git: ['status', 'add', 'commit', 'push', 'pull', 'log', 'diff', 'branch', 'switch', 'checkout', 'merge', 'stash', 'clone', 'fetch', 'restore'],
-};
+// Los 16 colores de la terminal de VS Code, para fondo oscuro y claro. El negro debe ser negro: hay programas que lo usan de fondo
+const NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+const palette = (colors) => Object.fromEntries(colors.split(' ').map((c, i) => [NAMES[i], '#' + c]));
+const DARK = palette('000000 cd3131 0dbc79 e5e510 2472c8 bc3fbc 11a8cd e5e5e5 666666 f14c4c 23d18b f5f543 3b8eea d670d6 29b8db e5e5e5');
+const LIGHT = palette('000000 cd3131 107c10 949800 0451a5 bc05bc 0598bc 555555 666666 cd3131 14ce14 b5ba00 0451a5 bc05bc 0598bc a5a5a5');
+// Tipos de pestaña, en el orden en que se muestran: shell, Jugar y mensajes del IDE
+const KINDS = ['shell', 'task', 'output'];
 
-let xterm = null, box = null, theme = null, project = '', root = '', nextId = 1, openLink = () => {};
-let tabs = [], active = null, history = [], snapshot = { tabs: [], active: 0, project: '' };
+let xterm = null, box = null, look = null, solidPanel = true, windowsPty, root = '', nextId = 1, fitTimer = 0;
+let openLink = () => {}, onEmpty = () => {};
+let tabs = [], active = null, snapshot = { tabs: [], active: 0 };
+let loaded;
+const ready = new Promise((r) => { loaded = r; });
 const listeners = new Set();
-const publish = () => {
-  snapshot = { project, active: active?.id, tabs: tabs.map(({ id, title, folder, running }) => ({ id, title, folder, running })) };
-  listeners.forEach((f) => f());
-};
 
-function create() {
-  const tab = { id: nextId++, title: '', folder: '', path: '', running: false, session: null, waiting: [], term: null, fit: null, host: document.createElement('div') };
+const ofKind = (kind) => tabs.find((t) => t.kind === kind);
+function publish() {
+  tabs.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.id - b.id);
+  tabs.forEach((t, i) => { t.title = { task: 'Jugar', output: 'Salida' }[t.kind] ?? (i ? `Local ${i + 1}` : 'Terminal · Local'); });
+  snapshot = { active: active?.id, tabs: tabs.map(({ id, kind, title, running }) => ({ id, kind, title, running })) };
+  listeners.forEach((f) => f());
+}
+
+function create(kind) {
+  const tab = { id: nextId++, kind, title: '', running: false, session: null, waiting: [], term: null, fit: null, host: document.createElement('div') };
   tab.host.className = 'consola';
+  tab.host.hidden = true;
   tabs.push(tab);
-  tabs.forEach((t, i) => { t.title = i ? `Local ${i + 1}` : 'Terminal · Local'; });
   open(tab);
   return tab;
 }
+
 function open(tab) {
-  if (!xterm || !box || tab.term) return;
-  const term = new xterm.Terminal({ allowTransparency: true, fontSize: 13, lineHeight: 1.2, scrollback: 10000, cursorInactiveStyle: 'none', ...theme });
+  if (!xterm || tab.term) return;
+  const output = tab.kind === 'output';
+  const term = new xterm.Terminal({
+    allowTransparency: true, fontSize: 13, lineHeight: 1.2, scrollback: 10000, windowsPty,
+    disableStdin: output, cursorBlink: !output, cursorInactiveStyle: output ? 'none' : 'outline', ...look,
+  });
   tab.term = term;
   tab.fit = new xterm.FitAddon();
   term.loadAddon(tab.fit);
-  // Con el foco en la salida, las teclas llegan directo al programa
-  term.onData((d) => tab.session?.write(d));
+  term.onData((d) => {
+    if (tab.session) tab.session.write(d);
+    else if (tab.kind === 'shell' && d === '\r') { term.reset(); start(tab); }
+  });
+  term.onResize(({ rows, cols }) => tab.session?.resize(rows, cols));
+  // false = la tecla no va al shell: la maneja el IDE (Ctrl+J, F5) o el navegador (pegar)
   term.attachCustomKeyEventHandler((e) => {
-    if (e.type !== 'keydown' || !e.ctrlKey) return true;
-    if (e.key === 'c' && term.hasSelection()) { copy(tab); return false; }
-    return !['j', 'v'].includes(e.key.toLowerCase());
+    if (e.key === 'F5') return false;
+    if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return true;
+    const k = e.key.toLowerCase();
+    if (k === 'c' && (e.shiftKey || term.hasSelection())) {
+      e.preventDefault();
+      if (term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      term.clearSelection();
+      return false;
+    }
+    return k !== 'v' && k !== 'j';
   });
   term.registerLinkProvider({
     provideLinks(y, done) {
       const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
       done([...line.matchAll(/((?:[A-Za-z]:)?[\w./\\-]+\.(?:rs|toml|wgsl|jsx?|tsx?|json|md|css|py)):(\d+)(?::\d+)?/g)].map((m) => ({
         text: m[0], range: { start: { x: m.index + 1, y }, end: { x: m.index + m[0].length, y } },
-        activate: () => openLink(m[1].replace(/\\/g, '/'), +m[2] - 1, tab.folder),
+        activate: () => openLink(m[1].replace(/\\/g, '/'), +m[2] - 1),
       })));
     },
   });
   box.append(tab.host);
-  tab.host.hidden = tab !== active;
   term.open(tab.host);
+  accelerate(tab);
   tab.waiting.splice(0).forEach((d) => term.write(d));
 }
+
+/** WebGL llena la celda con bloques y líneas (▛█▙ ─│), sin huecos; si no hay o se pierde, xterm dibuja con HTML.
+    Pinta opaco el fondo del texto tenue: en paneles traslúcidos se verían cajas, así que ahí no se usa. */
+function accelerate(tab) {
+  if (!solidPanel) { tab.gl?.dispose(); tab.gl = null; return; }
+  if (tab.gl) return;
+  try {
+    const gl = new xterm.WebglAddon();
+    gl.onContextLoss(() => { gl.dispose(); tab.gl = null; });
+    tab.term.loadAddon(gl);
+    tab.gl = gl;
+  } catch { /* sin WebGL */ }
+}
+
 const put = (tab, data) => (tab.term ? tab.term.write(data) : tab.waiting.push(data));
 function print(tab, text, color) {
   const code = ANSI[color];
   put(tab, (code ? `\x1b[${code}m${text}\x1b[0m` : String(text)).replace(/\r?\n/g, '\r\n') + '\r\n');
 }
-const copy = (tab) => navigator.clipboard.writeText(tab.term.getSelection()).catch(() => {});
-const wipe = (tab) => { tab.waiting = []; tab.term?.clear(); if (!tab.running) tab.term?.write('\x1b[2J\x1b[H'); };
-function fit() {
-  const t = active;
-  if (!t?.term || !t.host.offsetParent) return;
-  const { rows, cols } = t.term;
-  t.fit.fit();
-  if (t.term.rows !== rows || t.term.cols !== cols) t.session?.resize(t.term.rows, t.term.cols);
+
+/** Abre el proceso de una pestaña: el shell, o `command` si se indica. La promesa termina con él. */
+function start(tab, command = null) {
+  const begin = performance.now();
+  tab.running = true; tab.stopped = false;
+  tab.done = new Promise((finish) => {
+    tab.session = backend.openTerminal({
+      command, folder: root, rows: tab.term.rows, cols: tab.term.cols,
+      onData: (d) => { if (tabs.includes(tab)) put(tab, d); },
+      onEnd(code, problem) {
+        tab.running = false; tab.session = null;
+        if (tabs.includes(tab)) ended(tab, code, problem, (performance.now() - begin) / 1000);
+        finish();
+      },
+    });
+  });
+  publish();
+  return tab.done;
 }
 
-/** Mensajes del IDE: salen en la pestaña que se está viendo */
-export const log = (text, color) => print(active ?? select(create().id), text, color);
+function ended(tab, code, problem, time) {
+  // `exit` cierra la pestaña; si el shell falló o murió al arrancar, se deja ver por qué
+  if (tab.kind === 'shell' && !code && !problem && time > 1) return close(tab.id);
+  put(tab, '\x1b[0m\x1b[?25h');
+  if (tab.term.buffer.active.type === 'alternate') put(tab, '\x1b[?1049l');
+  if (problem) print(tab, problem, 'var(--new)');
+  if (tab.kind === 'shell') print(tab, `\r\nLa terminal terminó con código ${code | 0}. Enter abre otra.`, 'var(--mut)');
+  else {
+    const took = time >= 60 ? `${Math.floor(time / 60)} min ${Math.round(time % 60)} s` : `${time.toFixed(1)} s`;
+    if (tab.stopped) print(tab, `■ Detenido · ${took}`, 'var(--new)');
+    else if (code || problem) print(tab, `✗ Terminó con código ${code | 0} · ${took}`, 'var(--new)');
+    else print(tab, `✓ ${took}`, 'var(--ok)');
+  }
+  publish();
+}
+
+function remove(tab) {
+  tabs = tabs.filter((t) => t !== tab);
+  tab.session?.stop();
+  tab.term?.dispose();
+  tab.host.remove();
+}
+
+function add() {
+  const tab = create('shell');
+  select(tab.id); // primero visible, para que el shell nazca con el tamaño correcto
+  start(tab);
+  return tab;
+}
+
+function close(id) {
+  const at = tabs.findIndex((t) => t.id === id), tab = tabs[at];
+  if (!tab) return;
+  const focused = tab.host.contains(document.activeElement);
+  remove(tab);
+  // Sin terminales: se esconde el panel y queda una lista para la próxima vez
+  if (tabs.every((t) => t.kind === 'output')) { onEmpty(); add(); }
+  else {
+    select(tab === active ? tabs[Math.max(0, at - 1)].id : active.id);
+    if (focused) active.term?.focus();
+  }
+}
+
+function fit() {
+  if (active?.term && active.host.offsetParent) active.fit.fit();
+}
 
 function select(id) {
+  const focused = active?.host.contains(document.activeElement);
   active = tabs.find((t) => t.id === id) ?? tabs[0];
   tabs.forEach((t) => { t.host.hidden = t !== active; });
   publish(); fit();
-  return active;
+  if (focused) active.term?.focus(); // quien estaba en la terminal sigue en ella (F5)
+}
+
+const output = () => ofKind('output') ?? create('output');
+
+/** Mensajes del IDE: van a la pestaña Salida para no ensuciar el shell */
+export function log(text, color) {
+  print(output(), text, color);
+  publish();
 }
 
 export const terminals = {
   subscribe: (f) => { listeners.add(f); return () => listeners.delete(f); },
   snapshot: () => snapshot,
-  select, fit,
+  select, add, close,
   onLink: (f) => { openLink = f; },
-  add: () => select(create().id),
-  async close(id) {
-    const tab = tabs.find((t) => t.id === id);
-    await this.stop(id, true);
-    tab.term?.dispose(); tab.host.remove();
-    tabs = tabs.filter((t) => t !== tab);
-    if (!tabs.length) create();
-    tabs.forEach((t, i) => { t.title = i ? `Local ${i + 1}` : 'Terminal · Local'; });
-    select(active === tab ? tabs.at(-1).id : active.id);
-  },
-  clear: () => active && wipe(active),
-  /** Otro proyecto: se detiene todo y cada pestaña vuelve a la raíz */
-  async reset(name, path) {
-    await Promise.all(tabs.map((t) => this.stop(t.id, true)));
-    project = name; root = path;
-    history = read('historial-terminal', {})[root] ?? [];
-    tabs.forEach((t) => { t.folder = ''; t.path = root; });
-    publish();
+  onEmpty: (f) => { onEmpty = f; },
+  focus: () => active?.term?.focus(),
+  showOutput: () => select(output().id),
+  /** Al arrastrar el borde llegan muchos cambios: el shell solo recibe el último */
+  fitSoon() { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 50); },
+
+  clear() {
+    if (!active?.term) return;
+    if (active.kind !== 'shell' || !active.session) return active.term.clear();
+    // El shell redibuja su prompt con Ctrl+L; aquí solo se borra lo que ya había subido
+    active.term.write('\x1b[3J');
+    active.session.write('\x0c');
   },
 
-  history: () => history,
-  /** Lo más reciente del historial que empieza igual */
-  suggestion: (text) => (text ? history.find((h) => h.startsWith(text) && h !== text) ?? '' : ''),
-  async complete(text) {
-    const words = text.split(/\s+/), last = words.at(-1), head = text.slice(0, text.length - last.length);
-    const known = words.length === 1 ? COMMANDS[''] : words.length === 2 ? COMMANDS[words[0]] : null;
-    let options = (known ?? []).filter((c) => c.startsWith(last)).map((c) => c + ' ');
-    if (!options.length) options = await backend.completePath(active.path || root, last.replace(/["']/g, ''), words[0] === 'cd').catch(() => []);
-    if (!options.length) return text;
-    let common = options[0];
-    for (const o of options) while (!o.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
-    if (options.length > 1 && common.length <= last.length) { print(active, options.map((o) => o.trim()).join('   '), 'var(--mut)'); return text; }
-    return head + (/\s/.test(common.trim()) ? `"${common}"` : common);
+  /** Otro proyecto: se cierra todo y se abre un shell en su raíz */
+  async reset(path) {
+    await ready;
+    root = path;
+    tabs.filter((t) => t.kind !== 'output').forEach(remove);
+    add();
   },
 
-  input: (data) => active?.session?.write(data),
-  /** Ctrl+C: primero se le pide al programa; si no hace caso, se cierra */
-  async interrupt() {
-    const tab = active, session = tab?.session;
-    if (!session) return;
+  /** Jugar: el comando corre en su propia pestaña, sin tocar los shells */
+  async run(command) {
+    await ready;
+    await this.stop();
+    const tab = ofKind('task') ?? create('task');
+    select(tab.id);
+    tab.term.reset();
+    print(tab, `> ${command}`, 'var(--mut)');
+    await start(tab, command);
+  },
+  /** Detiene lo que lanzó Jugar */
+  async stop() {
+    const tab = ofKind('task');
+    if (!tab?.session) return;
     tab.stopped = true;
-    session.write('\x03');
-    if (!(await Promise.race([session.done, new Promise((r) => setTimeout(r, 1500, 'sigue'))]))) return;
-    if (tab.session === session) session.stop();
-  },
-  async stop(id = active?.id, quiet) {
-    const tab = tabs.find((t) => t.id === id), session = tab?.session;
-    if (!session) return false;
-    tab.stopped = quiet ? 'quiet' : true;
-    await session.stop(); await session.done;
-    return true;
-  },
-
-  /** Ejecuta en la pestaña activa; `fromRoot` busca una pestaña libre y arranca en la raíz. Termina con el proceso. */
-  async run(command, { fromRoot = false, onStart } = {}) {
-    let tab = active;
-    if (fromRoot && tab.running) tab = tabs.find((t) => !t.running) ?? create();
-    if (tab !== active) select(tab.id);
-    if (tab.session) return tab.session.write(command + '\r');
-    if (!command) return;
-    if (!fromRoot) {
-      history = [command, ...history.filter((h) => h !== command)].slice(0, 200);
-      write('historial-terminal', { ...read('historial-terminal', {}), [root]: history });
-    }
-    if (/^(clear|cls)$/.test(command)) return wipe(tab);
-    const folder = fromRoot ? '' : tab.folder;
-    print(tab, `\x1b[1m${project}${folder && '/' + folder} $\x1b[22m ${command}`, 'var(--mut)');
-    if (command === 'ayuda') return print(tab, HELP);
-    const cd = command.match(/^cd(?:\s+(.*))?$/);
-    if (cd) {
-      try { [tab.path, tab.folder] = await backend.changeFolder(tab.path || root, cd[1] ?? ''); publish(); } catch (e) { print(tab, e.message ?? e, 'var(--new)'); }
-      return;
-    }
-    let finish;
-    const done = new Promise((r) => { finish = r; }), start = performance.now();
-    tab.running = true; tab.stopped = false;
-    // Hasta que el proceso exista se guarda lo que se le mande (Windows pregunta la posición del cursor al arrancar)
-    const early = [];
-    let stopEarly = false;
-    tab.session = { write: (d) => early.push(d), resize() {}, async stop() { stopEarly = true; }, done };
-    publish(); onStart?.(tab.id);
-    const onEnd = (code) => {
-      if (!tab.running) return;
-      const time = (performance.now() - start) / 1000, took = time >= 60 ? `${Math.floor(time / 60)} min ${Math.round(time % 60)} s` : `${time.toFixed(1)} s`;
-      tab.session = null; tab.running = false;
-      // Salir de la pantalla alterna solo si el programa la dejó puesta: si no, el cursor saltaría arriba
-      put(tab, '\x1b[0m\x1b[?25h');
-      if (tab.term?.buffer.active.type === 'alternate') put(tab, '\x1b[?1049l');
-      if (tab.stopped === true) print(tab, `■ Detenido · ${took}`, 'var(--new)');
-      else if (code && !tab.stopped) print(tab, `✗ Terminó con código ${code | 0} · ${took}`, 'var(--new)');
-      else if (!tab.stopped && time > 2) print(tab, `✓ ${took}`, 'var(--ok)');
-      publish(); finish();
-    };
-    try {
-      const { rows = 24, cols = 100 } = tab.term ?? {};
-      const live = await backend.runCommand(command, { folder: fromRoot ? root : tab.path || root, rows, cols, onData: (d) => put(tab, d), onEnd });
-      if (tab.running) {
-        tab.session = { ...live, done };
-        for (const d of early) await live.write(d);
-        if (stopEarly) live.stop();
-      }
-    } catch (e) { print(tab, e.message ?? e, 'var(--new)'); tab.stopped = 'quiet'; onEnd(0); }
-    return done;
+    tab.session.stop();
+    await tab.done;
   },
 
   async mount(element) {
     box = element;
     if (!xterm) {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
-      xterm = { Terminal, FitAddon };
+      const [{ Terminal }, { FitAddon }, { WebglAddon }, system] = await Promise.all([
+        import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-webgl'),
+        navigator.userAgentData?.getHighEntropyValues(['platformVersion']).catch(() => null),
+      ]);
+      // ConPTY de Windows 11 (plataforma 13+) reacomoda las líneas al cambiar el ancho; el de Windows 10 no
+      if (backend.real) windowsPty = { backend: 'conpty', buildNumber: parseInt(system?.platformVersion) >= 13 ? 22000 : 19045 };
+      await this.paint();
+      xterm = { Terminal, FitAddon, WebglAddon };
     }
-    if (!tabs.length) create();
     tabs.forEach((t) => (t.term ? box.append(t.host) : open(t)));
-    select(active?.id ?? tabs[0].id);
-    this.paint();
+    loaded();
+    fit();
   },
 
   /** Copia los colores y la fuente del tema activo */
-  paint() {
-    if (!box || !xterm) return;
+  async paint() {
+    if (!box) return;
     const probe = document.createElement('i');
     box.append(probe);
     // Los temas usan color-mix y variables: el lienzo los resuelve a un color simple
     const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-    const solid = (name) => {
-      probe.style.color = `var(${name})`;
-      g.clearRect(0, 0, 1, 1); g.fillStyle = getComputedStyle(probe).color; g.fillRect(0, 0, 1, 1);
-      return '#' + [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((c) => c.toString(16).padStart(2, '0')).join('');
+    const pixel = (color) => {
+      g.clearRect(0, 0, 1, 1); g.fillStyle = color; g.fillRect(0, 0, 1, 1);
+      return [...g.getImageData(0, 0, 1, 1).data];
     };
-    const [tx, mut, ok, bad, mod, ac, bg] = ['--tx', '--mut', '--ok', '--new', '--mod', '--ac', '--bg'].map(solid);
+    const hex = (rgb) => '#' + rgb.slice(0, 3).map((c) => c.toString(16).padStart(2, '0')).join('');
+    const rgb = (name) => { probe.style.color = `var(${name})`; return pixel(getComputedStyle(probe).color); };
+    const text = rgb('--tx'), [tx, ac, bg] = [text, rgb('--ac'), rgb('--bg')].map(hex);
     probe.remove();
-    theme = {
+    const darkText = text[0] * 0.299 + text[1] * 0.587 + text[2] * 0.114 < 128;
+    const { backgroundColor, backgroundImage } = getComputedStyle(box.parentElement), panel = pixel(backgroundColor);
+    solidPanel = backgroundImage === 'none' && panel[3] > 215;
+    look = {
       fontFamily: `${getComputedStyle(box).getPropertyValue('--fcode').trim() || '"JetBrains Mono"'}, Consolas, monospace`,
       theme: {
-        background: '#00000000', foreground: tx, cursor: tx, cursorAccent: bg, selectionBackground: ac + '66',
-        black: mut, red: bad, green: ok, yellow: mod, blue: ac, magenta: ac, cyan: ac, white: tx,
-        brightBlack: mut, brightRed: bad, brightGreen: ok, brightYellow: mod, brightBlue: ac, brightMagenta: ac, brightCyan: ac, brightWhite: tx,
+        background: hex(panel) + '00', foreground: tx, cursor: tx, cursorAccent: bg, selectionBackground: ac + '66',
+        ...(darkText ? LIGHT : DARK),
       },
     };
-    tabs.forEach((t) => { if (t.term) Object.assign(t.term.options, theme); });
+    // xterm mide la letra una sola vez: la fuente tiene que estar cargada antes
+    await document.fonts.load(`13px ${look.fontFamily}`).catch(() => {});
+    tabs.forEach((t) => { if (t.term) { Object.assign(t.term.options, look); accelerate(t); } });
     fit();
   },
 };

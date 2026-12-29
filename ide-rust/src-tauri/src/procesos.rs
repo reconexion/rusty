@@ -56,6 +56,19 @@ pub fn preparar_path() {
     }
 }
 
+/// "Ignorar Ctrl+C" se hereda de quien abrió el IDE y pasaría a todo lo que corra en la terminal: se quita.
+pub fn permitir_ctrl_c() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(rutina: *const std::ffi::c_void, agregar: i32) -> i32;
+        }
+        // SAFETY: rutina nula con 0 solo restablece el manejo normal de Ctrl+C del proceso
+        unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+    }
+}
+
 /// Termina un proceso y todos sus hijos (cargo run → juego).
 pub fn terminar_arbol(pid: u32) {
     let _ = comando("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
